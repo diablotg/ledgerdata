@@ -5,7 +5,7 @@ class Conciliador:
 
     def __init__(self, diot_df, iva_df, ieps_df, df_227):
 
-        self.diot_df = diot_df
+        self.diot_df = diot_df.copy()
         self.iva_df = iva_df
         self.ieps_df = ieps_df
         self.df_227 = df_227
@@ -30,6 +30,40 @@ class Conciliador:
 
         return grouped
 
+    # =========================
+    # AGRUPAR INFORMACION DIOT
+    # =========================
+
+    def agrupar_diot(self):
+
+        grouped = self.diot_df.groupby("CEGAP", as_index=False).agg(
+            {
+                self.diot_df.columns[7]: lambda x: ", ".join(
+                    x.dropna().astype(str).unique()[:10]
+                ),
+                self.diot_df.columns[109]: lambda x: ", ".join(
+                    x.dropna().astype(str).unique()[:10]
+                ),
+                self.diot_df.columns[11]: lambda x: ", ".join(
+                    x.dropna().astype(str).unique()[:10]
+                ),
+                self.diot_df.columns[0]: lambda x: ", ".join(
+                    x.dropna().astype(str).unique()[:10]
+                ),
+            }
+        )
+
+        grouped = grouped.rename(
+            columns={
+                self.diot_df.columns[7]: "POLIZA_DIOT",
+                self.diot_df.columns[109]: "FECHA_DIOT",
+                self.diot_df.columns[11]: "FORMA_PAGO_DIOT",
+                self.diot_df.columns[0]: "ESTADO_DIOT",
+            }
+        )
+
+        return grouped
+
     def generar_estado(self, row, tipo):
 
         diot = round(row[f"DIOT_{tipo}"], 2)
@@ -37,10 +71,13 @@ class Conciliador:
         importe = round(row[f"IMPORTE_{tipo}"], 2)
 
         poliza = row.get(f"POLIZA_{tipo}", "")
-
         fecha = row.get(f"FECHA_{tipo}", "")
 
-        # Limpiar NaN
+        poliza_diot = row.get("POLIZA_DIOT", "")
+        fecha_diot = row.get("FECHA_DIOT", "")
+        forma_pago_diot = row.get("FORMA_PAGO_DIOT", "")
+        estado_diot = row.get("ESTADO_DIOT", "")
+
         if pd.isna(poliza):
             poliza = ""
 
@@ -51,14 +88,18 @@ class Conciliador:
         if diot == importe:
             return "OK"
 
-        # Existe en DIOT
-        # pero no en contabilidad
+        # Existe en DIOT pero no en contabilidad
         if diot != 0 and importe == 0:
 
-            return "No registrado " "en contabilidad"
+            return (
+                f"No registrado en contabilidad | "
+                f"Poliza DIOT: {poliza_diot} | "
+                f"Fecha DIOT: {fecha_diot} | "
+                f"Forma de pago: {forma_pago_diot} | "
+                f"Estado: {estado_diot}"
+            )
 
-        # Existe en contabilidad
-        # pero no en DIOT
+        # Existe en contabilidad pero no en DIOT
         if diot == 0 and importe != 0:
 
             return (
@@ -71,6 +112,10 @@ class Conciliador:
         return f"Diferencia {tipo} | " f"Poliza(s): {poliza} | " f"Fecha(s): {fecha}"
 
     def conciliar(self):
+
+        print("Agrupando DIOT...")
+
+        diot_grouped = self.agrupar_diot()
 
         print("Agrupando IVA...")
 
@@ -86,11 +131,10 @@ class Conciliador:
 
         print("Realizando merges...")
 
-        # =========================
-        # MERGE PRINCIPAL
-        # =========================
-
         result = self.diot_df.copy()
+
+        # Incorporar información agrupada de DIOT
+        result = pd.merge(result, diot_grouped, on="CEGAP", how="outer")
 
         result = pd.merge(result, iva_grouped, on="CEGAP", how="outer")
 
@@ -169,10 +213,6 @@ class Conciliador:
         ]
 
         print("Generando fila TOTAL...")
-
-        # =========================
-        # TOTAL DIFERENCIAS
-        # =========================
 
         total_row = {
             "CEGAP": "TOTAL",
